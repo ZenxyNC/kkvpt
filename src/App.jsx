@@ -1,10 +1,77 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import './App.css';
 import Grainient from './components/grainient';
 import HeaderBox from './components/header-box';
 import Explanation from './components/explanation';
 
+async function recordVisit() {
+  const configuredBinUrl = import.meta.env.VITE_JSONBIN_URL?.trim();
+  const masterKey = import.meta.env.VITE_JSONBIN_MASTER_KEY;
+
+  if (!configuredBinUrl || !masterKey) {
+    throw new Error('VITE_JSONBIN_URL and VITE_JSONBIN_MASTER_KEY must be configured.');
+  }
+
+  const binUrl = configuredBinUrl.replace(/\/+$/, '').replace(/\/latest$/, '');
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Master-Key': masterKey,
+  };
+
+  const [ipResponse, binResponse] = await Promise.all([
+    fetch('https://api.ipify.org?format=json'),
+    fetch(`${binUrl}/latest`, { headers }),
+  ]);
+
+  if (!ipResponse.ok) {
+    throw new Error(`IP lookup failed: ${ipResponse.status} ${ipResponse.statusText}`);
+  }
+  if (!binResponse.ok) {
+    throw new Error(`JSONBin read failed: ${binResponse.status} ${binResponse.statusText}`);
+  }
+
+  const { ip } = await ipResponse.json();
+  const binPayload = await binResponse.json();
+  const record = binPayload.record ?? binPayload;
+
+  if (typeof ip !== 'string' || !ip) {
+    throw new Error('IP lookup returned no IP address.');
+  }
+  if (!Number.isSafeInteger(record.visitCount) || !Array.isArray(record.history)) {
+    throw new Error('JSONBin record must contain an integer visitCount and an array history.');
+  }
+
+  const now = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  const visitTime = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const updatedRecord = {
+    ...record,
+    visitCount: record.visitCount + 1,
+    history: [...record.history, { ip_address: ip, visitTime }],
+  };
+  const updateResponse = await fetch(binUrl, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(updatedRecord),
+  });
+
+  if (!updateResponse.ok) {
+    throw new Error(`JSONBin update failed: ${updateResponse.status} ${updateResponse.statusText}`);
+  }
+}
+
 export default function App() {
+  const visitRecorded = useRef(false);
+
+  useEffect(() => {
+    if (visitRecorded.current) return;
+    visitRecorded.current = true;
+
+    recordVisit().catch(error => {
+      console.error('Failed to record visit:', error);
+    });
+  }, []);
+
   const reflections = [
     {
       "title" : "Facts",
